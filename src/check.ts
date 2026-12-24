@@ -107,13 +107,11 @@ function multipleOf(value: number, divisor: number): boolean {
   return Math.abs(ratio - nearest) <= Number.EPSILON * Math.max(Math.abs(ratio), 1);
 }
 
-function wholeNumber(value: number): Found | undefined {
+function notWhole(value: number): Found {
   if (!Number.isInteger(value)) return { code: "invalid_type", expected: "int", format: "safeint" };
   if (value > Number.MAX_SAFE_INTEGER)
     return { code: "too_big", origin: "int", maximum: Number.MAX_SAFE_INTEGER, inclusive: true };
-  if (value < Number.MIN_SAFE_INTEGER)
-    return { code: "too_small", origin: "int", minimum: Number.MIN_SAFE_INTEGER, inclusive: true };
-  return undefined;
+  return { code: "too_small", origin: "int", minimum: Number.MIN_SAFE_INTEGER, inclusive: true };
 }
 
 export function urlText(value: string): string | undefined {
@@ -138,49 +136,63 @@ export function overfull(checks: readonly Check[], value: readonly unknown[]): F
   return undefined;
 }
 
-function refused(check: Check, value: any): Found | undefined {
+function passes(check: Check, value: any): boolean {
   switch (check.check) {
     case "min_length":
-      return value.length >= check.minimum && hasAtLeast(value, check.minimum)
-        ? undefined
-        : tooSmall(value, check.minimum, true);
+      return value.length >= check.minimum && hasAtLeast(value, check.minimum);
     case "max_length":
-      return value.length <= check.maximum || sizeOf(value) <= check.maximum
-        ? undefined
-        : tooBig(value, check.maximum, true);
-    case "length_equals": {
-      const size = sizeOf(value);
-      if (size === check.length) return undefined;
-      return size < check.length
+      return value.length <= check.maximum || sizeOf(value) <= check.maximum;
+    case "greater_than":
+      return check.inclusive ? value >= check.value : value > check.value;
+    case "less_than":
+      return check.inclusive ? value <= check.value : value < check.value;
+    case "number_format":
+      return Number.isSafeInteger(value);
+    case "string_format":
+      return check.pattern !== undefined && check.pattern.test(value);
+    case "custom":
+      return Boolean(check.fn(value));
+    case "length_equals":
+      return sizeOf(value) === check.length;
+    case "multiple_of":
+      return multipleOf(value, check.value);
+    case "overwrite":
+    case "inspect":
+      return false;
+  }
+}
+
+function refusal(check: Check, value: any): Found {
+  switch (check.check) {
+    case "min_length":
+      return tooSmall(value, check.minimum, true);
+    case "max_length":
+      return tooBig(value, check.maximum, true);
+    case "length_equals":
+      return sizeOf(value) < check.length
         ? tooSmall(value, check.length, true, true)
         : tooBig(value, check.length, true, true);
-    }
     case "greater_than":
-      return (check.inclusive ? value >= check.value : value > check.value)
-        ? undefined
-        : tooSmall(value, check.value, check.inclusive);
+      return tooSmall(value, check.value, check.inclusive);
     case "less_than":
-      return (check.inclusive ? value <= check.value : value < check.value)
-        ? undefined
-        : tooBig(value, check.value, check.inclusive);
+      return tooBig(value, check.value, check.inclusive);
     case "multiple_of":
-      return multipleOf(value, check.value)
-        ? undefined
-        : { code: "not_multiple_of", divisor: check.value };
+      return { code: "not_multiple_of", divisor: check.value };
     case "number_format":
-      return wholeNumber(value);
+      return notWhole(value);
     case "string_format":
-      if (check.pattern === undefined || check.pattern.test(value)) return undefined;
       return {
         code: "invalid_format",
         format: check.format,
-        ...(check.detail === undefined ? {} : { detail: check.detail }),
+        ...(check.pattern === undefined || check.detail === undefined
+          ? {}
+          : { detail: check.detail }),
       };
     case "custom":
-      return check.fn(value) ? undefined : { code: "custom", path: check.path };
+      return { code: "custom", path: check.path };
     case "overwrite":
     case "inspect":
-      return undefined;
+      return { code: "custom" };
   }
 }
 
@@ -200,6 +212,7 @@ export function runChecks(
   let value = input;
   for (let at = 0; at < checks.length; at++) {
     const check = checks[at] as Check;
+    if (passes(check, value)) continue;
     if (check.check === "overwrite") {
       value = check.change(value);
       continue;
@@ -207,13 +220,14 @@ export function runChecks(
     const before = findings.length;
     if (check.check === "inspect") inspect(check, value, findings);
     else {
-      let found = refused(check, value);
       if (check.check === "string_format" && check.format === "url") {
         const text = urlText(value as string);
-        if (text === undefined) found = { code: "invalid_format", format: "url" };
-        else value = text;
+        if (text !== undefined) {
+          value = text;
+          continue;
+        }
       }
-      if (found === undefined) continue;
+      const found = refusal(check, value);
       findings.push({
         ...found,
         path: [...(found.path ?? [])],

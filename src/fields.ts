@@ -2,6 +2,7 @@
 
 import type { Finding } from "./issue.ts";
 import {
+  isBare,
   isPlain,
   mistyped,
   OptionalSchema,
@@ -76,7 +77,8 @@ const mayBeSkipped = 1;
 const isFilled = 2;
 const isOmittable = 4;
 
-const mannerOf = ({ absence, omittable }: AnySchema): number =>
+const mannerOf = ({ absence, omittable, bare }: AnySchema): number =>
+  bare |
   (absence === "skipped" ? mayBeSkipped : absence === "filled" ? isFilled : 0) |
   (omittable ? isOmittable : 0);
 
@@ -144,15 +146,13 @@ export class ObjectSchema<out S extends Shape = Shape, out More = NoExtra> exten
     const schemas = this.fields();
     const manners = (this.manners ??= schemas.map(mannerOf));
     const read: Record<string, unknown> = {};
-    for (let at = 0; at < names.length; at++)
-      readField(
-        names[at] as string,
-        schemas[at] as AnySchema,
-        manners[at] as number,
-        value,
-        read,
-        findings,
-      );
+    for (let at = 0; at < names.length; at++) {
+      const name = names[at] as string;
+      const manner = manners[at] as number;
+      const given = value[name];
+      if (isBare(manner, given)) read[name] = given;
+      else readField(name, schemas[at] as AnySchema, manner, given, value, read, findings);
+    }
     if (this.extra !== "drop") this.more(value, read, findings);
     return read;
   }
@@ -169,7 +169,7 @@ export class ObjectSchema<out S extends Shape = Shape, out More = NoExtra> exten
       if (Object.hasOwn(read, key)) continue;
       if (extra === "refuse") (refused ??= []).push(key);
       else if (key === "__proto__") continue;
-      else if (typeof extra === "object") readField(key, extra, manner, value, read, findings);
+      else if (typeof extra === "object") readField(key, extra, manner, value[key], value, read, findings);
       else read[key] = value[key];
     }
     if (refused !== undefined)
@@ -277,11 +277,11 @@ function readField(
   key: string,
   schema: AnySchema,
   manner: number,
+  given: unknown,
   value: Record<string, unknown>,
   read: Record<string, unknown>,
   findings: Finding[],
 ): void {
-  const given = value[key];
   if (given !== undefined) {
     const from = findings.length;
     read[key] = schema.run(given, findings);

@@ -71,9 +71,28 @@ export interface AnySchema {
   readonly absence: Absence;
   readonly omittable: boolean;
   readonly fixed: readonly unknown[] | undefined;
+  readonly bare: number;
   tags(key: string): readonly unknown[] | undefined;
   run(value: unknown, findings: Finding[]): unknown;
 }
+
+export const bareNothing = 0;
+export const bareText = 8;
+export const bareNumber = 16;
+export const bareFlag = 32;
+
+export const isBare = (kinds: number, value: unknown): boolean => {
+  switch (typeof value) {
+    case "string":
+      return (kinds & bareText) !== 0;
+    case "number":
+      return (kinds & bareNumber) !== 0 && Number.isFinite(value);
+    case "boolean":
+      return (kinds & bareFlag) !== 0;
+    default:
+      return false;
+  }
+};
 
 class Refusal {
   readonly success = false;
@@ -118,6 +137,10 @@ export abstract class Schema<out Out = unknown, out In = unknown> {
 
   get fixed(): readonly unknown[] | undefined {
     return undefined;
+  }
+
+  get bare(): number {
+    return bareNothing;
   }
 
   tags(_key: string): readonly unknown[] | undefined {
@@ -264,6 +287,10 @@ export abstract class Wrapper<out Inner extends AnySchema, out Out, out In> exte
 
   unwrap(): Inner {
     return this.inner;
+  }
+
+  override get bare(): number {
+    return this.checks.length === 0 ? this.inner.bare : bareNothing;
   }
 }
 
@@ -623,10 +650,16 @@ export class ArraySchema<out Element extends AnySchema = AnySchema> extends Sche
       return value;
     }
     const { element } = this;
+    const { bare } = element;
     const read: unknown[] = [];
     for (let at = 0; at < value.length; at++) {
+      const given: unknown = value[at];
+      if (isBare(bare, given)) {
+        read[at] = given;
+        continue;
+      }
       const from = findings.length;
-      read[at] = element.run(value[at], findings);
+      read[at] = element.run(given, findings);
       if (findings.length > from) under(at, findings, from);
     }
     return read;
@@ -696,6 +729,16 @@ export class UnionSchema<
     return values;
   }
 
+  override get bare(): number {
+    if (this.checks.length > 0) return bareNothing;
+    let kinds = 0;
+    for (const { bare } of this.options) {
+      if (bare === bareNothing) return bareNothing;
+      kinds |= bare;
+    }
+    return kinds;
+  }
+
   override tags(key: string): readonly unknown[] | undefined {
     const values: unknown[] = [];
     for (const option of this.options) {
@@ -736,6 +779,10 @@ export class ExclusiveUnionSchema<
 > extends UnionSchema<Options> {
   override get exclusive(): boolean {
     return true;
+  }
+
+  override get bare(): number {
+    return bareNothing;
   }
 
   override read(value: unknown, findings: Finding[]): unknown {
