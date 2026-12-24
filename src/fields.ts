@@ -2,6 +2,7 @@
 
 import type { Finding } from "./issue.ts";
 import {
+  isBare,
   isPlain,
   mistyped,
   OptionalSchema,
@@ -13,6 +14,13 @@ import {
   type output,
 } from "./schema.ts";
 import { EnumSchema } from "./values.ts";
+import {
+  isWriting,
+  readsBeforeWriting,
+  writtenReader,
+  type Fields,
+  type Reader,
+} from "./writing.ts";
 
 export type Shape = Readonly<Record<string, AnySchema>>;
 
@@ -76,7 +84,8 @@ const mayBeSkipped = 1;
 const isFilled = 2;
 const isOmittable = 4;
 
-const mannerOf = ({ absence, omittable }: AnySchema): number =>
+const mannerOf = ({ absence, omittable, bare }: AnySchema): number =>
+  bare |
   (absence === "skipped" ? mayBeSkipped : absence === "filled" ? isFilled : 0) |
   (omittable ? isOmittable : 0);
 
@@ -100,6 +109,8 @@ export class ObjectSchema<out S extends Shape = Shape, out More = NoExtra> exten
   private schemas: readonly AnySchema[] | undefined;
   declare private unread: Shape | undefined;
   declare private manners: readonly number[] | undefined;
+  declare private reads: number | undefined;
+  declare private written: Reader | undefined;
 
   constructor(given: Shape, extra: Extra) {
     super();
@@ -136,6 +147,37 @@ export class ObjectSchema<out S extends Shape = Shape, out More = NoExtra> exten
   }
 
   read(value: unknown, findings: Finding[]): unknown {
+    if (this.written !== undefined) return this.written(value, findings);
+    if (isWriting()) this.countRead();
+    return this.readEach(value, findings);
+  }
+
+  private countRead(): void {
+    this.reads = (this.reads ?? 0) + 1;
+    if (this.reads === readsBeforeWriting) this.write();
+  }
+
+  private write(): void {
+    const { names } = this;
+    const schemas = this.fields();
+    const manners = schemas.map(mannerOf);
+    this.written = writtenReader({
+      names,
+      schemas,
+      anyway: (value, findings) => this.readEach(value, findings),
+      field: (at, value, read, findings) => {
+        const name = names[at] as string;
+        const manner = manners[at] as number;
+        readField(name, schemas[at] as AnySchema, manner, value[name], value, read, findings);
+      },
+      more:
+        this.extra === "drop"
+          ? undefined
+          : (value, read, findings) => this.more(value, read, findings),
+    });
+  }
+
+  private readEach(value: unknown, findings: Finding[]): unknown {
     if (!isObject(value)) {
       mistyped("object", value, findings);
       return value;
@@ -144,24 +186,18 @@ export class ObjectSchema<out S extends Shape = Shape, out More = NoExtra> exten
     const schemas = this.fields();
     const manners = (this.manners ??= schemas.map(mannerOf));
     const read: Record<string, unknown> = {};
-    for (let at = 0; at < names.length; at++)
-      readField(
-        names[at] as string,
-        schemas[at] as AnySchema,
-        manners[at] as number,
-        value,
-        read,
-        findings,
-      );
+    for (let at = 0; at < names.length; at++) {
+      const name = names[at] as string;
+      const manner = manners[at] as number;
+      const given = value[name];
+      if (isBare(manner, given)) read[name] = given;
+      else readField(name, schemas[at] as AnySchema, manner, given, value, read, findings);
+    }
     if (this.extra !== "drop") this.more(value, read, findings);
     return read;
   }
 
-  private more(
-    value: Record<string, unknown>,
-    read: Record<string, unknown>,
-    findings: Finding[],
-  ): void {
+  private more(value: Fields, read: Fields, findings: Finding[]): void {
     const { extra } = this;
     const manner = typeof extra === "object" ? mannerOf(extra) : 0;
     let refused: string[] | undefined;
@@ -169,7 +205,8 @@ export class ObjectSchema<out S extends Shape = Shape, out More = NoExtra> exten
       if (Object.hasOwn(read, key)) continue;
       if (extra === "refuse") (refused ??= []).push(key);
       else if (key === "__proto__") continue;
-      else if (typeof extra === "object") readField(key, extra, manner, value, read, findings);
+      else if (typeof extra === "object")
+        readField(key, extra, manner, value[key], value, read, findings);
       else read[key] = value[key];
     }
     if (refused !== undefined)
@@ -277,11 +314,11 @@ function readField(
   key: string,
   schema: AnySchema,
   manner: number,
+  given: unknown,
   value: Record<string, unknown>,
   read: Record<string, unknown>,
   findings: Finding[],
 ): void {
-  const given = value[key];
   if (given !== undefined) {
     const from = findings.length;
     read[key] = schema.run(given, findings);

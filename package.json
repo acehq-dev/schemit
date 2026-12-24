@@ -1,6 +1,6 @@
 {
   "name": "schemit",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Schemas for TypeScript that take a fraction of the memory: read, check and describe data in browsers, React Native and Node.",
   "keywords": [
     "hermes",
@@ -23,6 +23,7 @@
   ],
   "type": "module",
   "sideEffects": [
+    "./dist/generate.js",
     "./dist/trace.js"
   ],
   "exports": {
@@ -45,6 +46,10 @@
     "./describe": {
       "types": "./dist/describe.d.ts",
       "default": "./dist/describe.js"
+    },
+    "./generate": {
+      "types": "./dist/generate.d.ts",
+      "default": "./dist/generate.js"
     },
     "./json-schema": {
       "types": "./dist/json-schema.d.ts",

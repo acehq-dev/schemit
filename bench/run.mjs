@@ -67,6 +67,7 @@ try {
     "zod 4, no code generation": `import { z } from "zod";\nz.config({ jitless: true });\n${definitions}\n`,
     schemit: plain,
     "schemit, deferred": edited(plain, deferSchemas(program)),
+    "schemit, generated": `import "schemit/generate";\n${plain}`,
   };
   const table = {};
   for (const [name, code] of Object.entries(cases)) {

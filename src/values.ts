@@ -12,6 +12,10 @@ import {
 } from "./format.ts";
 import type { Finding } from "./issue.ts";
 import {
+  bareFlag,
+  bareNothing,
+  bareNumber,
+  bareText,
   mistyped,
   Schema,
   worded,
@@ -48,6 +52,10 @@ export class StringSchema<out In = string> extends Schema<string, In> {
 
   get coerce(): boolean {
     return false;
+  }
+
+  override get bare(): number {
+    return this.checks.length === 0 && !this.coerce ? bareText : bareNothing;
   }
 
   read(value: unknown, findings: Finding[]): unknown {
@@ -193,6 +201,10 @@ export class NumberSchema<out In = number> extends RangeSchema<number, In> {
     return 0;
   }
 
+  override get bare(): number {
+    return this.checks.length === 0 && !this.coerce ? bareNumber : bareNothing;
+  }
+
   read(value: unknown, findings: Finding[]): unknown {
     const number = this.coerce ? Number(value) : value;
     if (typeof number === "number" && Number.isFinite(number)) return number;
@@ -233,6 +245,10 @@ export class BigIntSchema extends RangeSchema<bigint, bigint> {
 export class BooleanSchema extends Schema<boolean, boolean> {
   get type(): "boolean" {
     return "boolean";
+  }
+
+  override get bare(): number {
+    return this.checks.length === 0 ? bareFlag : bareNothing;
   }
 
   read(value: unknown, findings: Finding[]): unknown {
