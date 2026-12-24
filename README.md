@@ -26,19 +26,20 @@ An app that describes everything it sends and receives can have a thousand schem
 
 |                           | Memory after loading | After using each once | Read a valid object | Refuse a bad one |
 | ------------------------- | -------------------- | --------------------- | ------------------- | ---------------- |
-| Zod 4                     | 32.5 MB              | 51.5 MB               | 200 ns              | 500 ns           |
-| Zod 4, no code generation | 32.5 MB              | 34.8 MB               | 600 ns              | 1,000 ns         |
-| schemit                   | 3.3 MB               | 3.5 MB                | 270 ns              | 350 ns           |
-| schemit, deferred         | 1.5 MB               | 3.9 MB                | 270 ns              | 350 ns           |
+| Zod 4                     | 32.5 MB              | 51.5 MB               | 230 ns              | 490 ns           |
+| Zod 4, no code generation | 32.5 MB              | 34.8 MB               | 670 ns              | 1,050 ns         |
+| schemit                   | 3.3 MB               | 3.6 MB                | 320 ns              | 450 ns           |
+| schemit, deferred         | 1.5 MB               | 3.9 MB                | 320 ns              | 410 ns           |
+| schemit, generated        | 3.3 MB               | 3.6 MB                | 100 ns              | 240 ns           |
 
-Measured on Node 26 on an Apple silicon Mac. Run it yourself with `npm run bench`. Zod is faster at reading valid data where it may generate code while running. It can't in React Native, or on pages whose security policy forbids `eval`; the second row shows it there.
+Measured on Node 26 on a busy Apple silicon Mac, the faster of two runs. Run it yourself with `npm run bench`. Zod generates code by default. It can't in React Native, or on pages whose security policy forbids `eval`; the second row shows it there. schemit does it only when you [ask](#generate-code-while-running).
 
 ## Install
 
 Releases are on GitHub, not npm yet:
 
 ```sh
-npm install https://github.com/acehq-dev/schemit/releases/download/v0.1.0/schemit-0.1.0.tgz
+npm install https://github.com/acehq-dev/schemit/releases/download/v0.2.0/schemit-0.2.0.tgz
 ```
 
 ## Make each schema on first use
@@ -66,6 +67,16 @@ const Person = defer(() => z.object({ name: z.string() }));
 ```
 
 Other bundlers can use `deferSchemas` from `schemit/build`: give it a parsed file and it returns the edits to make.
+
+## Generate code while running
+
+On a server that reads a lot, import this once, anywhere:
+
+```ts
+import "schemit/generate";
+```
+
+An object schema that has been read 200 times then gets a function written just for it. Results and errors are the same; schemas you rarely use cost nothing extra. Where making code is forbidden, reading carries on the ordinary way. A browser may report that one attempt as a policy violation, so leave the import out of pages that forbid `eval`.
 
 ## JSON Schema
 

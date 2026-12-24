@@ -14,6 +14,13 @@ import {
   type output,
 } from "./schema.ts";
 import { EnumSchema } from "./values.ts";
+import {
+  isWriting,
+  readsBeforeWriting,
+  writtenReader,
+  type Fields,
+  type Reader,
+} from "./writing.ts";
 
 export type Shape = Readonly<Record<string, AnySchema>>;
 
@@ -102,6 +109,8 @@ export class ObjectSchema<out S extends Shape = Shape, out More = NoExtra> exten
   private schemas: readonly AnySchema[] | undefined;
   declare private unread: Shape | undefined;
   declare private manners: readonly number[] | undefined;
+  declare private reads: number | undefined;
+  declare private written: Reader | undefined;
 
   constructor(given: Shape, extra: Extra) {
     super();
@@ -138,6 +147,37 @@ export class ObjectSchema<out S extends Shape = Shape, out More = NoExtra> exten
   }
 
   read(value: unknown, findings: Finding[]): unknown {
+    if (this.written !== undefined) return this.written(value, findings);
+    if (isWriting()) this.countRead();
+    return this.readEach(value, findings);
+  }
+
+  private countRead(): void {
+    this.reads = (this.reads ?? 0) + 1;
+    if (this.reads === readsBeforeWriting) this.write();
+  }
+
+  private write(): void {
+    const { names } = this;
+    const schemas = this.fields();
+    const manners = schemas.map(mannerOf);
+    this.written = writtenReader({
+      names,
+      schemas,
+      anyway: (value, findings) => this.readEach(value, findings),
+      field: (at, value, read, findings) => {
+        const name = names[at] as string;
+        const manner = manners[at] as number;
+        readField(name, schemas[at] as AnySchema, manner, value[name], value, read, findings);
+      },
+      more:
+        this.extra === "drop"
+          ? undefined
+          : (value, read, findings) => this.more(value, read, findings),
+    });
+  }
+
+  private readEach(value: unknown, findings: Finding[]): unknown {
     if (!isObject(value)) {
       mistyped("object", value, findings);
       return value;
@@ -157,11 +197,7 @@ export class ObjectSchema<out S extends Shape = Shape, out More = NoExtra> exten
     return read;
   }
 
-  private more(
-    value: Record<string, unknown>,
-    read: Record<string, unknown>,
-    findings: Finding[],
-  ): void {
+  private more(value: Fields, read: Fields, findings: Finding[]): void {
     const { extra } = this;
     const manner = typeof extra === "object" ? mannerOf(extra) : 0;
     let refused: string[] | undefined;
@@ -169,7 +205,8 @@ export class ObjectSchema<out S extends Shape = Shape, out More = NoExtra> exten
       if (Object.hasOwn(read, key)) continue;
       if (extra === "refuse") (refused ??= []).push(key);
       else if (key === "__proto__") continue;
-      else if (typeof extra === "object") readField(key, extra, manner, value[key], value, read, findings);
+      else if (typeof extra === "object")
+        readField(key, extra, manner, value[key], value, read, findings);
       else read[key] = value[key];
     }
     if (refused !== undefined)

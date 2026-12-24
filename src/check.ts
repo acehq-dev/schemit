@@ -136,7 +136,7 @@ export function overfull(checks: readonly Check[], value: readonly unknown[]): F
   return undefined;
 }
 
-function passes(check: Check, value: any): boolean {
+export function passes(check: Check, value: any): boolean {
   switch (check.check) {
     case "min_length":
       return value.length >= check.minimum && hasAtLeast(value, check.minimum);
